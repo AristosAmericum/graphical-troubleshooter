@@ -1,0 +1,6 @@
+.DS_Store
+node_modules/
+.claude/settings.local.json
+tools/step2blend/tests/_out/
+__pycache__/
+viewer/models/

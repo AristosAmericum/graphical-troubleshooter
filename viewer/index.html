@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assembly part viewer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #eeece6; --paper-2: #e3e0d8; --rule: #c9c5bb; --ink: #1c1f24; --ink-2: #5a5f68; --ink-3: #8a8f98;
+    --amber: #e39a1a; --amber-ink: #7a4d00; --slate: #2b323c; --slate-2: #171b21;
+    --panel-w: 340px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px/1.45 "IBM Plex Sans", system-ui, sans-serif; color: var(--ink); background: var(--slate-2); overflow: hidden; }
+  #view { position: absolute; inset: 0 0 0 var(--panel-w); }
+  #view canvas { display: block; }
+  aside { position: absolute; top: 0; left: 0; bottom: 0; width: var(--panel-w); background: var(--paper); border-right: 1px solid var(--rule); display: flex; flex-direction: column; }
+  .title { padding: 14px 16px 12px; border-bottom: 1px solid var(--rule); }
+  .title h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+  .title p { margin: 2px 0 0; color: var(--ink-2); }
+  .title .meta { margin-top: 8px; display: grid; grid-template-columns: auto 1fr; gap: 1px 12px; color: var(--ink-2); font-size: 13px; }
+  .title .meta b { font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .tools { padding: 10px 12px; border-bottom: 1px solid var(--rule); display: flex; flex-wrap: wrap; gap: 6px; }
+  button, .seg label { font: inherit; font-size: 13px; padding: 5px 10px; border: 1px solid var(--ink-3); border-radius: 3px; background: #fff; color: var(--ink); cursor: pointer; }
+  button:hover { border-color: var(--ink); }
+  button:focus-visible, input:focus-visible, .row:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+  button:disabled { opacity: .45; cursor: default; }
+  button kbd { margin-left: 6px; color: var(--ink-3); font: inherit; font-size: 11px; }
+  .seg { display: inline-flex; }
+  .seg label { border-radius: 0; margin-left: -1px; }
+  .seg label:first-child { border-radius: 3px 0 0 3px; margin-left: 0; }
+  .seg label:last-child { border-radius: 0 3px 3px 0; }
+  .seg input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .seg input:checked + label { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .explode { display: flex; align-items: center; gap: 8px; width: 100%; color: var(--ink-2); font-size: 13px; }
+  .explode input { flex: 1; accent-color: var(--amber); }
+  .search { padding: 8px 12px; border-bottom: 1px solid var(--rule); }
+  .search input { width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--ink-3); border-radius: 3px; background: #fff; }
+  #tree { flex: 1; overflow: auto; padding: 4px 0 20px; font-variant-numeric: tabular-nums; }
+  .row { display: flex; align-items: center; gap: 6px; padding: 2px 8px 2px 0; cursor: pointer; white-space: nowrap; line-height: 1.6; }
+  .row:hover { background: var(--paper-2); }
+  .row.sel { background: var(--amber); color: #1a1000; }
+  .row.hid { color: var(--ink-3); text-decoration: line-through; }
+  .row.sel.hid { color: #6b4a00; }
+  .row .tw { width: 16px; text-align: center; color: var(--ink-3); flex: none; font-size: 11px; }
+  .row .nm { overflow: hidden; text-overflow: ellipsis; }
+  .row .ct { margin-left: auto; color: var(--ink-3); font-size: 12px; }
+  .row.sel .ct, .row.sel .tw { color: #5a3d00; }
+  .row.asm .nm { font-weight: 500; }
+  .kids { display: none; }
+  .kids.open { display: block; }
+  #status { position: absolute; left: var(--panel-w); right: 0; bottom: 0; padding: 8px 14px; background: rgba(23,27,33,.85); color: #d9dde3; font-size: 13px; display: flex; gap: 18px; font-variant-numeric: tabular-nums; backdrop-filter: blur(4px); }
+  #status b { font-weight: 500; color: #fff; }
+  #status .hint { margin-left: auto; color: #9aa1ab; }
+  #load { position: absolute; left: var(--panel-w); right: 0; top: 0; height: 3px; background: var(--amber); transform-origin: left; transform: scaleX(0); transition: transform .2s; }
+  #msg { position: absolute; left: calc(var(--panel-w) + 20px); top: 16px; color: #d9dde3; font-size: 13px; }
+  @media (max-width: 760px) {
+    :root { --panel-w: 0px; }
+    aside { width: 300px; transform: translateX(-100%); transition: transform .2s; z-index: 2; }
+    aside.open { transform: none; }
+    #menu { display: block; }
+  }
+  .tabs { display: flex; border-bottom: 1px solid var(--rule); }
+  .tabs button { flex: 1; border: 0; border-radius: 0; background: var(--paper-2); color: var(--ink-2); padding: 7px; }
+  .tabs button.on { background: var(--paper); color: var(--ink); font-weight: 500; box-shadow: inset 0 -2px 0 var(--amber); }
+  #motion { flex: 1; overflow: auto; padding: 10px 12px 24px; display: none; font-variant-numeric: tabular-nums; }
+  #motion.on { display: block; }
+  #tree.off { display: none; }
+  .mhead { display: flex; align-items: center; gap: 8px; margin: 10px 0 6px; }
+  .mhead h2 { font-size: 13px; font-weight: 600; margin: 0; color: var(--ink-2); flex: 1; }
+  .kstat { font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
+  .kstat b { color: var(--ink); font-weight: 500; }
+  .joint, .group { border: 1px solid var(--rule); border-radius: 3px; background: #fff; padding: 6px 8px; margin-bottom: 6px; font-size: 13px; }
+  .joint .jrow { display: flex; align-items: center; gap: 6px; }
+  .joint .jrow b { font-weight: 500; min-width: 90px; }
+  .joint input[type=range] { flex: 1; accent-color: var(--amber); min-width: 60px; }
+  .joint .val { min-width: 62px; text-align: right; color: var(--ink-2); }
+  .joint .edit, .group .edit { display: none; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--rule); display: none; }
+  .joint.open .edit, .group.open .edit { display: block; }
+  .f { display: grid; grid-template-columns: 78px 1fr; gap: 4px 6px; align-items: center; margin-bottom: 4px; }
+  .f label { color: var(--ink-2); font-size: 12px; }
+  .f input, .f select { font: inherit; font-size: 12px; padding: 3px 5px; border: 1px solid var(--ink-3); border-radius: 3px; background: #fff; min-width: 0; }
+  .f .xyz { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
+  .mini { font-size: 12px; padding: 3px 7px; }
+  .group .grow { display: flex; align-items: center; gap: 6px; }
+  .group .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+  .group .gn { font-weight: 500; flex: 1; }
+  .group .gc { color: var(--ink-2); font-size: 12px; }
+  .members { font-size: 12px; color: var(--ink-2); max-height: 90px; overflow: auto; margin-top: 4px; }
+  .members span { display: inline-block; margin: 1px 4px 1px 0; padding: 0 4px; border: 1px solid var(--rule); border-radius: 2px; background: var(--paper); cursor: pointer; }
+  .members span:hover { border-color: var(--ink); }
+  .row.ingroup .nm::after { content: ' ●'; color: var(--gcol, var(--amber)); }
+  #menu { display: none; position: absolute; top: 10px; left: 10px; z-index: 3; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<aside id="panel">
+  <div class="title">
+    <h1 id="h-name">model</h1>
+    <p>Example assembly</p>
+    <div class="meta">
+      <span>Parts</span><b id="m-parts">–</b>
+      <span>Assemblies</span><b id="m-asm">–</b>
+      <span>Triangles</span><b id="m-tris">–</b>
+      <span>Source</span><b>model.stp</b>
+    </div>
+  </div>
+  <div class="tools">
+    <button id="b-hide" disabled>Hide part<kbd>H</kbd></button>
+    <button id="b-iso" disabled>Isolate<kbd>I</kbd></button>
+    <button id="b-frame" disabled>Frame<kbd>F</kbd></button>
+    <button id="b-all">Show all<kbd>A</kbd></button>
+    <button id="b-covers">Hide enclosure &amp; base</button>
+    <span class="seg" title="Tessellation detail">
+      <input type="radio" name="lod" id="lod1" value="model_lod1.glb" checked><label for="lod1">1.0 mm</label>
+      <input type="radio" name="lod" id="lod0" value="model.glb"><label for="lod0">0.5 mm</label>
+    </span>
+    <label class="explode">Explode <input id="explode" type="range" min="0" max="1" step="0.01" value="0"></label>
+  </div>
+  <div class="tabs"><button id="t-parts" class="on">Parts</button><button id="t-motion">Motion</button></div>
+  <div class="search" id="searchbox"><input id="q" type="search" placeholder="Find part number…" autocomplete="off"></div>
+  <div id="tree" tabindex="0"></div>
+  <div id="motion">
+    <div class="kstat" id="kstat">No kinematics file yet.</div>
+    <div class="mhead"><h2>Joints</h2><button class="mini" id="b-addjoint">Add joint</button><button class="mini" id="b-home">Home</button></div>
+    <div id="joints"></div>
+    <div class="mhead"><h2>Groups</h2><input id="newgroup" placeholder="new group name" style="font:inherit;font-size:12px;padding:3px 5px;border:1px solid var(--ink-3);border-radius:3px;width:120px"><button class="mini" id="b-addgroup">Add</button></div>
+    <div id="groups"></div>
+    <div class="mhead"><h2>Save</h2><label style="font-size:12px;color:var(--ink-2)"><input type="checkbox" id="k-verified"> verified</label><button class="mini" id="b-save">Save to server</button><span id="savemsg" style="font-size:12px;color:var(--ink-2)"></span></div>
+    <label style="font-size:12px;color:var(--ink-2);display:block;margin-top:8px"><input type="checkbox" id="k-axes"> show top inferred axes</label>
+  </div>
+</aside>
+<button id="menu">Parts</button>
+<div id="view"></div>
+<div id="load"></div>
+<div id="msg">Loading model…</div>
+<div id="status"><span>Selected <b id="s-name">none</b></span><span id="s-path"></span><span id="s-tris"></span><span class="hint">Drag to orbit · scroll to zoom · right-drag to pan · click a part</span></div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const $ = id => document.getElementById(id);
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x2b323c);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.95;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x3a3f47, 0.25));
+const sun = new THREE.DirectionalLight(0xffffff, 0.9); sun.position.set(3, 6, 4); scene.add(sun);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 200);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+let root = null, parts = [], asms = [], selected = null, modelCentre = new THREE.Vector3();
+const highlight = new Map();   // mesh -> original material
+const amber = new THREE.Color(0xe39a1a);
+
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+
+function meshesOf(obj) { const m = []; obj.traverse(o => { if (o.isMesh) m.push(o); }); return m; }
+function partOf(o) { while (o) { if (o.userData.kind === 'part') return o; o = o.parent; } return null; }
+function bbox(obj) { return new THREE.Box3().setFromObject(obj); }
+
+function fit(obj) {
+  const b = bbox(obj); if (b.isEmpty()) return;
+  const c = b.getCenter(new THREE.Vector3()), r = b.getSize(new THREE.Vector3()).length() / 2;
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  if (!isFinite(dir.x) || dir.length() === 0) dir.set(1, 0.7, 1).normalize();
+  const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.1;
+  camera.position.copy(c).add(dir.multiplyScalar(dist));
+  camera.near = Math.max(dist / 500, 0.005); camera.far = dist * 50; camera.updateProjectionMatrix();
+  controls.target.copy(c); controls.update();
+}
+
+function setSelected(p) {
+  for (const [m, mat] of highlight) m.material = mat;
+  highlight.clear();
+  document.querySelectorAll('.row.sel').forEach(r => r.classList.remove('sel'));
+  selected = p;
+  const has = !!p;
+  for (const id of ['b-hide', 'b-iso', 'b-frame']) $(id).disabled = !has;
+  if (!p) { $('s-name').textContent = 'none'; $('s-path').textContent = ''; $('s-tris').textContent = ''; return; }
+  for (const m of meshesOf(p)) {
+    highlight.set(m, m.material);
+    const c = m.material.clone(); c.emissive = amber; c.emissiveIntensity = 0.9; m.material = c;
+  }
+  const row = p.userData.row; if (row) { row.classList.add('sel'); openTo(row); row.scrollIntoView({ block: 'nearest' }); }
+  const tris = meshesOf(p).reduce((n, m) => n + (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3, 0);
+  $('s-name').textContent = p.userData.object_name;
+  $('s-path').textContent = 'under ' + (p.parent && p.parent.userData.object_name ? p.parent.userData.object_name : '–') + ' · instance ' + (p.userData.instance_index || 1);
+  $('s-tris').textContent = tris.toLocaleString() + ' triangles';
+}
+function openTo(row) { let k = row.parentElement; while (k && k !== $('tree')) { if (k.classList.contains('kids')) { k.classList.add('open'); const tw = k.previousElementSibling && k.previousElementSibling.querySelector('.tw'); if (tw) tw.textContent = '▾'; } k = k.parentElement; } }
+
+function setHidden(p, hid) { p.visible = !hid; if (p.userData.row) p.userData.row.classList.toggle('hid', hid); }
+function showAll() { for (const p of parts) setHidden(p, false); for (const a of asms) a.visible = true; }
+
+// tree
+function buildTree(obj, container, depth) {
+  const kids = obj.children.filter(c => c.userData.object_name);
+  const isAsm = obj.userData.kind === 'assembly';
+  const row = document.createElement('div');
+  row.className = 'row' + (isAsm ? ' asm' : ''); row.style.paddingLeft = (8 + depth * 14) + 'px'; row.tabIndex = -1;
+  const tw = document.createElement('span'); tw.className = 'tw'; tw.textContent = isAsm && kids.length ? '▸' : '';
+  const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = obj.userData.object_name;
+  const ct = document.createElement('span'); ct.className = 'ct';
+  if (isAsm) { let n = 0; obj.traverse(o => { if (o.userData.kind === 'part') n++; }); ct.textContent = n; }
+  row.append(tw, nm, ct); container.appendChild(row); obj.userData.row = row;
+  let kidsEl = null;
+  if (isAsm && kids.length) { kidsEl = document.createElement('div'); kidsEl.className = 'kids'; container.appendChild(kidsEl); for (const k of kids) buildTree(k, kidsEl, depth + 1); }
+  row.addEventListener('click', e => {
+    if (isAsm) { if (e.target === tw || e.detail === 2) { kidsEl.classList.toggle('open'); tw.textContent = kidsEl.classList.contains('open') ? '▾' : '▸'; return; } fit(obj); setSelected(null); flashAsm(obj); }
+    else { setSelected(obj); }
+  });
+}
+let flashTimer = null;
+function flashAsm(a) { const ms = meshesOf(a); const saved = ms.map(m => m.material); ms.forEach(m => { const c = m.material.clone(); c.emissive = amber; c.emissiveIntensity = .5; m.material = c; }); clearTimeout(flashTimer); flashTimer = setTimeout(() => ms.forEach((m, i) => m.material = saved[i]), 500); }
+
+// explode
+const explodeBase = new Map();
+function explode(f) {
+  for (const p of parts) {
+    if (!explodeBase.has(p)) {
+      const c = bbox(p).getCenter(new THREE.Vector3());
+      const d = c.sub(modelCentre);                                     // world direction
+      const inv = new THREE.Matrix4().copy(p.parent.matrixWorld).invert();
+      const dl = d.clone().applyMatrix4(inv).sub(new THREE.Vector3().applyMatrix4(inv)); // to parent-local
+      explodeBase.set(p, { pos: p.position.clone(), dl });
+    }
+    const { pos, dl } = explodeBase.get(p);
+    p.position.copy(pos).addScaledVector(dl, f * 1.2);
+  }
+}
+
+// picking
+const ray = new THREE.Raycaster(); const ptr = new THREE.Vector2(); let downAt = null;
+renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4 || e.button !== 0) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  const hits = ray.intersectObjects(parts.filter(p => p.visible), true);
+  setSelected(hits.length ? partOf(hits[0].object) : null);
+});
+
+// actions
+$('b-hide').onclick = () => { if (selected) { setHidden(selected, true); setSelected(null); } };
+$('b-iso').onclick = () => { if (selected) { for (const p of parts) setHidden(p, p !== selected); fit(selected); } };
+$('b-frame').onclick = () => { if (selected) fit(selected); };
+$('b-all').onclick = () => { showAll(); fit(root); };
+const COVERS = /^(1540457-PART\d+|45133319042-PART0[1-3])(#\d+)?$/;
+$('b-covers').onclick = () => { for (const p of parts) if (COVERS.test(p.userData.object_name)) setHidden(p, true); };
+$('explode').oninput = e => explode(parseFloat(e.target.value));
+$('q').oninput = e => {
+  const q = e.target.value.trim().toLowerCase();
+  document.querySelectorAll('#tree .row').forEach(r => { r.style.display = !q || r.querySelector('.nm').textContent.toLowerCase().includes(q) ? '' : 'none'; });
+  if (q) document.querySelectorAll('#tree .kids').forEach(k => k.classList.add('open'));
+};
+$('menu').onclick = () => $('panel').classList.toggle('open');
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  if (k === 'h') $('b-hide').click(); else if (k === 'i') $('b-iso').click(); else if (k === 'f') $('b-frame').click(); else if (k === 'a') $('b-all').click(); else if (k === 'escape') setSelected(null);
+});
+document.querySelectorAll('input[name=lod]').forEach(r => r.onchange = () => load(r.value));
+
+// load
+function load(file) {
+  if (root) { scene.remove(root); root = null; }
+  parts = []; asms = []; explodeBase.clear(); setSelected(null); $('tree').innerHTML = '';
+  $('msg').textContent = 'Loading ' + file + '…'; $('load').style.transform = 'scaleX(0)';
+  new GLTFLoader().load('models/' + file, gltf => {
+    root = gltf.scene; scene.add(root);
+    root.updateMatrixWorld(true);
+    root.traverse(o => { if (o.userData.kind === 'part') parts.push(o); else if (o.userData.kind === 'assembly') asms.push(o); });
+    let tris = 0; root.traverse(o => { if (o.isMesh) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; });
+    const b = bbox(root); modelCentre = b.getCenter(new THREE.Vector3());
+    const grid = new THREE.GridHelper(6, 24, 0x6b7380, 0x3f4650); grid.position.y = b.min.y - 0.005; scene.add(grid);
+    $('m-parts').textContent = parts.length.toLocaleString(); $('m-asm').textContent = asms.length.toLocaleString(); $('m-tris').textContent = Math.round(tris).toLocaleString();
+    const top = root.children.filter(c => c.userData.object_name);
+    for (const t of top) buildTree(t, $('tree'), 0);
+    const first = $('tree').querySelector('.kids'); if (first) { first.classList.add('open'); first.previousElementSibling.querySelector('.tw').textContent = '▾'; }
+    $('h-name').textContent = top.length ? top[0].userData.object_name : file;
+    fit(root); $('msg').textContent = ''; $('load').style.transform = 'scaleX(1)'; setTimeout(() => $('load').style.transform = 'scaleX(0)', 600);
+    loadKin();
+  }, xhr => { if (xhr.total) $('load').style.transform = 'scaleX(' + (xhr.loaded / xhr.total) + ')'; },
+  err => { $('msg').textContent = 'Could not load models/' + file + ' — ' + (err.message || err); console.error(err); });
+}
+
+// ===================== motion overlay =====================
+const STEM = 'model';
+const GCOLS = ['#e39a1a', '#2f8f9d', '#b0498a', '#5a9e3d', '#c25e2b', '#4a6fd6', '#8a7a2e', '#a04141'];
+let kin = { model: STEM, status: 'draft', frame: 'gltf_Yup_metres', groups: {}, joints: [] };
+let cand = null, lastAssembly = null;
+const pivots = new Map();      // joint name -> Object3D
+const attached = new Map();    // object -> original parent
+let axisLines = null, jointAxisLine = null;
+
+$('t-parts').onclick = () => { $('t-parts').classList.add('on'); $('t-motion').classList.remove('on'); $('tree').classList.remove('off'); $('searchbox').style.display = ''; $('motion').classList.remove('on'); };
+$('t-motion').onclick = () => { $('t-motion').classList.add('on'); $('t-parts').classList.remove('on'); $('tree').classList.add('off'); $('searchbox').style.display = 'none'; $('motion').classList.add('on'); };
+
+async function loadKin() {
+  try { const r = await fetch('models/' + STEM + '.kinematics.json', { cache: 'no-store' }); if (r.ok) kin = await r.json(); } catch (e) { console.warn(e); }
+  try { const r = await fetch('models/' + STEM + '.kinematics-candidates.json', { cache: 'no-store' }); if (r.ok) cand = await r.json(); } catch (e) { console.warn(e); }
+  $('k-verified').checked = kin.status === 'verified';
+  renderMotion(); rebuildPivots();
+}
+function objByName(n) { let f = null; root && root.traverse(o => { if (!f && o.userData.object_name === n) f = o; }); return f; }
+function groupColour(name) { return GCOLS[Object.keys(kin.groups).indexOf(name) % GCOLS.length]; }
+
+function detachAll() {
+  for (const [o, p] of attached) { p.attach(o); }
+  attached.clear();
+  for (const pv of pivots.values()) { if (pv.parent) pv.parent.remove(pv); }
+  pivots.clear(); explodeBase.clear();
+}
+function rebuildPivots() {
+  if (!root) return;
+  detachAll();
+  const childJoint = {}; for (const j of kin.joints) childJoint[j.child] = j;
+  // create pivots
+  for (const j of kin.joints) {
+    const pv = new THREE.Object3D(); pv.name = 'J_' + j.name; pv.userData.joint = j.name;
+    pv.position.fromArray(j.origin_m); pv.userData.home = pv.position.clone();
+    pivots.set(j.name, pv);
+  }
+  // nest: pivot of joint j goes under pivot of the joint whose child group == j.parent, else under root
+  for (const j of kin.joints) {
+    const pv = pivots.get(j.name); const pj = childJoint[j.parent];
+    (pj && pivots.get(pj.name) !== pv ? pivots.get(pj.name) : root).add(pv);
+  }
+  root.updateMatrixWorld(true);
+  // attach members (parts or whole assembly nodes)
+  for (const j of kin.joints) {
+    const pv = pivots.get(j.name); const g = kin.groups[j.child]; if (!g) continue;
+    for (const n of g.members) { const o = objByName(n); if (!o || o === root) continue; attached.set(o, o.parent); pv.attach(o); }
+  }
+  for (const j of kin.joints) applyJoint(j, j.value ?? j.home ?? 0);
+  markTreeGroups();
+}
+function applyJoint(j, v) {
+  const pv = pivots.get(j.name); if (!pv) return; j.value = v;
+  const ax = new THREE.Vector3().fromArray(j.axis).normalize();
+  if (j.type === 'revolute') { pv.quaternion.setFromAxisAngle(ax, THREE.MathUtils.degToRad(v)); pv.position.copy(pv.userData.home); }
+  else { pv.quaternion.identity(); pv.position.copy(pv.userData.home).addScaledVector(ax, v); }
+  const el = document.querySelector(`[data-jv="${j.name}"]`); if (el) el.textContent = j.type === 'revolute' ? v.toFixed(1) + '°' : (v * 1000).toFixed(0) + ' mm';
+}
+function markTreeGroups() {
+  document.querySelectorAll('#tree .row.ingroup').forEach(r => { r.classList.remove('ingroup'); r.style.removeProperty('--gcol'); });
+  for (const [gn, g] of Object.entries(kin.groups)) for (const n of g.members) { const o = objByName(n); if (o && o.userData.row) { o.userData.row.classList.add('ingroup'); o.userData.row.style.setProperty('--gcol', groupColour(gn)); } }
+}
+
+function renderMotion() {
+  const gnames = Object.keys(kin.groups);
+  $('kstat').innerHTML = `<b>${kin.joints.length}</b> joints · <b>${gnames.length}</b> groups · status <b>${kin.status}</b>${kin.saved ? ' · saved ' + kin.saved : ''}${kin.note ? '<br>' + kin.note : ''}`;
+  const J = $('joints'); J.innerHTML = '';
+  kin.joints.forEach((j, i) => {
+    const d = document.createElement('div'); d.className = 'joint';
+    const isR = j.type === 'revolute'; const step = isR ? 0.5 : 0.001;
+    d.innerHTML = `<div class="jrow"><b title="${j.source || ''}">${j.name}</b><input type="range" min="${j.min}" max="${j.max}" step="${step}" value="${j.value ?? j.home ?? 0}"><span class="val" data-jv="${j.name}"></span><button class="mini" data-e>edit</button></div>
+      <div class="edit"><div class="f">
+        <label>name</label><input data-k="name" value="${j.name}">
+        <label>type</label><select data-k="type"><option value="revolute"${isR ? ' selected' : ''}>revolute (deg)</option><option value="prismatic"${!isR ? ' selected' : ''}>prismatic (m)</option></select>
+        <label>parent</label><select data-k="parent"><option value="">— fixed —</option>${gnames.map(g => `<option${g === j.parent ? ' selected' : ''}>${g}</option>`).join('')}</select>
+        <label>child</label><select data-k="child">${gnames.map(g => `<option${g === j.child ? ' selected' : ''}>${g}</option>`).join('')}</select>
+        <label>origin m</label><div class="xyz">${[0, 1, 2].map(k => `<input data-o="${k}" value="${(+j.origin_m[k]).toFixed(4)}">`).join('')}</div>
+        <label>axis</label><div class="xyz">${[0, 1, 2].map(k => `<input data-a="${k}" value="${(+j.axis[k]).toFixed(3)}">`).join('')}</div>
+        <label>use axis</label><select data-ax><option value="">— inferred axis… —</option>${(cand ? cand.axes.slice(0, 40) : []).map((c, k) => `<option value="${k}">#${k + 1} ${c.vertical ? 'vertical' : 'tilted'} r ${(c.radius_max_m * 1000).toFixed(0)} mm · ${c.parts.length} parts · ${c.parts[0]}</option>`).join('')}</select>
+        <label>range</label><div class="xyz"><input data-k="min" value="${j.min}" title="min"><input data-k="max" value="${j.max}" title="max"><input data-k="home" value="${j.home ?? 0}" title="home"></div>
+        <label></label><div><button class="mini" data-apply>Apply</button> <button class="mini" data-del>Delete</button> <button class="mini" data-show>Show axis</button></div>
+      </div></div>`;
+    const range = d.querySelector('input[type=range]'); range.oninput = () => applyJoint(j, parseFloat(range.value));
+    d.querySelector('[data-e]').onclick = () => d.classList.toggle('open');
+    d.querySelector('[data-ax]').onchange = e => { const c = cand.axes[+e.target.value]; if (!c) return; [0, 1, 2].forEach(k => { d.querySelector(`[data-o="${k}"]`).value = c.origin_m[k].toFixed(4); d.querySelector(`[data-a="${k}"]`).value = c.axis[k].toFixed(3); }); showAxis(c.origin_m, c.axis, c.length_m); };
+    d.querySelector('[data-show]').onclick = () => showAxis(j.origin_m, j.axis, 1.0);
+    d.querySelector('[data-apply]').onclick = () => {
+      j.name = d.querySelector('[data-k=name]').value.trim() || j.name; j.type = d.querySelector('[data-k=type]').value;
+      j.parent = d.querySelector('[data-k=parent]').value || null; j.child = d.querySelector('[data-k=child]').value;
+      j.origin_m = [0, 1, 2].map(k => parseFloat(d.querySelector(`[data-o="${k}"]`).value) || 0);
+      j.axis = [0, 1, 2].map(k => parseFloat(d.querySelector(`[data-a="${k}"]`).value) || 0);
+      j.min = parseFloat(d.querySelector('[data-k=min]').value); j.max = parseFloat(d.querySelector('[data-k=max]').value); j.home = parseFloat(d.querySelector('[data-k=home]').value) || 0;
+      j.unit = j.type === 'revolute' ? 'deg' : 'm'; j.value = j.home; kin.status = 'draft'; renderMotion(); rebuildPivots();
+    };
+    d.querySelector('[data-del]').onclick = () => { kin.joints.splice(i, 1); renderMotion(); rebuildPivots(); };
+    J.appendChild(d);
+    applyJoint(j, j.value ?? j.home ?? 0);
+  });
+  const G = $('groups'); G.innerHTML = '';
+  for (const gn of gnames) {
+    const g = kin.groups[gn]; const d = document.createElement('div'); d.className = 'group';
+    d.innerHTML = `<div class="grow"><span class="sw" style="background:${groupColour(gn)}"></span><span class="gn">${gn}</span><span class="gc">${g.members.length} member${g.members.length === 1 ? '' : 's'}</span><button class="mini" data-e>edit</button></div>
+      <div class="edit"><div style="font-size:12px;color:var(--ink-2);margin-bottom:4px">${g.note || ''}</div>
+      <div><button class="mini" data-addp>+ selected part</button> <button class="mini" data-adda>+ last assembly</button> <button class="mini" data-hl>Highlight</button> <button class="mini" data-del>Delete group</button></div>
+      <div class="members">${g.members.map(m => `<span data-m="${m}" title="click to remove">${m} ×</span>`).join('')}</div></div>`;
+    d.querySelector('[data-e]').onclick = () => d.classList.toggle('open');
+    d.querySelector('[data-addp]').onclick = () => { if (selected && !g.members.includes(selected.userData.object_name)) { g.members.push(selected.userData.object_name); kin.status = 'draft'; renderMotion(); rebuildPivots(); d.classList.add('open'); } };
+    d.querySelector('[data-adda]').onclick = () => { if (lastAssembly && !g.members.includes(lastAssembly.userData.object_name)) { g.members.push(lastAssembly.userData.object_name); kin.status = 'draft'; renderMotion(); rebuildPivots(); } };
+    d.querySelector('[data-hl]').onclick = () => { const objs = g.members.map(objByName).filter(Boolean); const ms = objs.flatMap(meshesOf); const saved = ms.map(m => m.material); ms.forEach(m => { const c = m.material.clone(); c.emissive = new THREE.Color(groupColour(gn)); c.emissiveIntensity = .8; m.material = c; }); setTimeout(() => ms.forEach((m, i) => m.material = saved[i]), 1200); if (objs.length) { const b = new THREE.Box3(); objs.forEach(o => b.expandByObject(o)); const tmp = new THREE.Object3D(); fitBox(b); } };
+    d.querySelector('[data-del]').onclick = () => { delete kin.groups[gn]; kin.joints = kin.joints.filter(j => j.child !== gn && j.parent !== gn); renderMotion(); rebuildPivots(); };
+    d.querySelectorAll('[data-m]').forEach(el => el.onclick = () => { g.members = g.members.filter(m => m !== el.dataset.m); kin.status = 'draft'; renderMotion(); rebuildPivots(); d.classList.add('open'); });
+    G.appendChild(d);
+  }
+}
+function fitBox(b) { if (b.isEmpty()) return; const c = b.getCenter(new THREE.Vector3()), r = b.getSize(new THREE.Vector3()).length() / 2; const dir = camera.position.clone().sub(controls.target).normalize(); const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.1; camera.position.copy(c).add(dir.multiplyScalar(dist)); controls.target.copy(c); controls.update(); }
+function showAxis(origin, axis, len) {
+  if (jointAxisLine) scene.remove(jointAxisLine);
+  const o = new THREE.Vector3().fromArray(origin), a = new THREE.Vector3().fromArray(axis).normalize(); const L = Math.max(len || 1, 0.6);
+  const g = new THREE.BufferGeometry().setFromPoints([o.clone().addScaledVector(a, -L), o.clone().addScaledVector(a, L)]);
+  jointAxisLine = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xe39a1a })); scene.add(jointAxisLine);
+}
+$('k-axes').onchange = e => {
+  if (axisLines) { scene.remove(axisLines); axisLines = null; }
+  if (!e.target.checked || !cand) return;
+  const pts = [], cols = [];
+  for (const c of cand.axes.slice(0, 60)) { const o = new THREE.Vector3().fromArray(c.origin_m), a = new THREE.Vector3().fromArray(c.axis); const L = Math.max(c.length_m, 0.15) / 2 + 0.05; pts.push(o.clone().addScaledVector(a, -L), o.clone().addScaledVector(a, L)); const col = new THREE.Color(c.vertical ? 0x2f8f9d : 0xb0498a); cols.push(col.r, col.g, col.b, col.r, col.g, col.b); }
+  const g = new THREE.BufferGeometry().setFromPoints(pts); g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  axisLines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true })); scene.add(axisLines);
+};
+$('b-addgroup').onclick = () => { const n = $('newgroup').value.trim(); if (!n || kin.groups[n]) return; kin.groups[n] = { members: [], note: '' }; $('newgroup').value = ''; renderMotion(); };
+$('b-addjoint').onclick = () => { const g = Object.keys(kin.groups); if (!g.length) { alert('Create a group first.'); return; } kin.joints.push({ name: 'joint' + (kin.joints.length + 1), type: 'revolute', parent: null, child: g[0], origin_m: [0, 0, 0], axis: [0, 1, 0], min: -90, max: 90, home: 0, unit: 'deg' }); renderMotion(); rebuildPivots(); };
+$('b-home').onclick = () => { for (const j of kin.joints) applyJoint(j, j.home ?? 0); renderMotion(); };
+$('b-save').onclick = async () => {
+  kin.status = $('k-verified').checked ? 'verified' : 'draft';
+  const body = { ...kin, joints: kin.joints.map(j => { const { value, ...rest } = j; return rest; }) };
+  try { const r = await fetch('api/kinematics/' + STEM, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const res = await r.json(); kin.saved = res.saved; $('savemsg').textContent = r.ok ? 'saved ' + res.saved : 'save failed'; renderMotion(); }
+  catch (e) { $('savemsg').textContent = 'save failed: ' + e.message; }
+};
+// track last clicked assembly for "+ last assembly"
+const _buildTree = buildTree;
+document.addEventListener('click', e => { const r = e.target.closest('#tree .row.asm'); if (r) { root && root.traverse(o => { if (o.userData.row === r) lastAssembly = o; }); } }, true);
+
+load('model_lod1.glb');
+</script>
+</body>
+</html>
